@@ -1381,13 +1381,68 @@ async function openUniStudents(uniId){
         <span onclick="window.open('https://printlegacy-platform.vercel.app/?carte=${escAttr(c.slug)}&src=admin','_blank')" style="cursor:pointer;font-size:14px">👁️</span>
         <span onclick="openNFC('${escAttr(c.slug)}','${escAttr(c.firstname||'')} ${escAttr(c.lastname||'')}')" style="cursor:pointer;font-size:14px">📶</span>
         <span onclick="openEdit('${escAttr(c.id)}')" style="cursor:pointer;font-size:14px">✏️</span>
+        <span onclick="copyStudentLink('${escAttr(c.id)}')" title="Copier son lien personnel de modification" style="cursor:pointer;font-size:14px">🔗</span>
+        <span onclick="sendStudentWhatsApp('${escAttr(c.id)}')" title="Envoyer son lien par WhatsApp" style="cursor:pointer;font-size:14px">💬</span>
       </div></td>
     </tr>`).join('');
-    wrap.innerHTML=`<table><thead><tr><th>Étudiant</th><th>Téléphone</th><th>Email</th><th>Statut</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
+    window.__uniStudents=data;
+    const toolbar=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <button class="imp-btn" onclick="copyAllStudentLinks()">📋 Copier tous les liens de modification</button>
+      <button class="imp-btn" onclick="copyUniSignupLink('${escAttr(uniId)}')">🔗 Lien pour les nouveaux étudiants</button>
+    </div>
+    <div style="font-size:10.5px;color:var(--smoke2);margin-bottom:12px">🔗 / 💬 = lien <b>personnel</b> pour compléter son profil (photo, formation, expériences, compétences…). Envoyez-le à l'étudiant concerné en message privé, pas dans un groupe : quiconque a le lien peut modifier la carte.</div>`;
+    wrap.innerHTML=toolbar+`<table><thead><tr><th>Étudiant</th><th>Téléphone</th><th>Email</th><th>Statut</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
   }catch(err){
     if(isNetworkFailure(err)){showDbBanner();wrap.innerHTML=friendlyEmptyState();}
     else{wrap.innerHTML='<div class="empty"><div class="empty-ico">⚠️</div>'+(err.message||'Erreur inconnue')+'</div>';}
   }
+}
+// ── Liens personnels de modification (page modifier.html) ──
+function genEditTokenAdmin(){
+  if(window.crypto&&crypto.randomUUID) return crypto.randomUUID().replace(/-/g,'');
+  return Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16)).join('');
+}
+async function ensureEditToken(c){
+  if(c.edit_token) return c.edit_token;
+  const t=genEditTokenAdmin();
+  const {data,error}=await sb.from('clients').update({edit_token:t}).eq('id',c.id).select('id');
+  if(error||!data||!data.length) return null;
+  c.edit_token=t;
+  return t;
+}
+function studentEditLink(c){return 'https://printlegacy-platform.vercel.app/modifier.html?slug='+encodeURIComponent(c.slug)+'&token='+encodeURIComponent(c.edit_token);}
+function findUniStudent(id){return (window.__uniStudents||[]).find(x=>x.id===id);}
+async function copyText(txt,okMsg){
+  try{await navigator.clipboard.writeText(txt);showToast(okMsg);}
+  catch(e){window.prompt('Copiez :',txt);}
+}
+async function copyStudentLink(id){
+  const c=findUniStudent(id);if(!c)return;
+  const t=await ensureEditToken(c);
+  if(!t){showToast('⚠️ Impossible de créer le lien (droits ou connexion)');return;}
+  copyText(studentEditLink(c),'🔗 Lien personnel copié');
+}
+async function sendStudentWhatsApp(id){
+  const c=findUniStudent(id);if(!c)return;
+  const t=await ensureEditToken(c);
+  if(!t){showToast('⚠️ Impossible de créer le lien (droits ou connexion)');return;}
+  const uni=universityById(c.university_id);
+  const msg='Bonjour '+(c.firstname||'')+' 👋\n\nVotre carte NFC'+(uni?' '+uni.name:'')+' est en préparation. Merci de compléter vos informations (photo, formation, expériences, compétences, portfolio…) via votre lien personnel :\n'+studentEditLink(c)+'\n\nCe lien est strictement personnel, ne le partagez pas. Merci !';
+  const num=String(c.whatsapp||c.phone||'').replace(/\D/g,'');
+  const url='https://wa.me/'+num+'?text='+encodeURIComponent(msg);
+  if(!window.open(url,'_blank')) copyText(msg,'Popup bloquée — message copié');
+}
+async function copyAllStudentLinks(){
+  const list=window.__uniStudents||[];
+  if(!list.length){showToast('Aucun étudiant');return;}
+  const lines=[];let fail=0;
+  for(const c of list){
+    const t=await ensureEditToken(c);
+    if(!t){fail++;continue;}
+    lines.push(((c.firstname||'')+' '+(c.lastname||'')).trim()+' : '+studentEditLink(c));
+  }
+  if(!lines.length){showToast('⚠️ Aucun lien créé (droits ou connexion)');return;}
+  copyText(lines.join('\n'),'📋 '+lines.length+' lien(s) copié(s)'+(fail?' — '+fail+' en échec':''));
 }
 function closeUniStudents(){
   document.getElementById('uniStudentsCard').style.display='none';
